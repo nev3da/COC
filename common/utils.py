@@ -146,6 +146,7 @@ def zoomOut(
         win32gui.PostMessage(hwnd, win32con.WM_MOUSEWHEEL, wparam, lparam)
         time.sleep(0.05)
 
+
 def drag(
     hwnd: int,
     start_pos: tuple[int, int],
@@ -175,30 +176,17 @@ def drag(
         # 松开左键
         win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, win32api.MAKELONG(*current_pos))
 
+
 def shiftScreen(
     hwnd: int,
     mid_pos: tuple[int, int],
-    times: int = 4
+    times: int = 4,
 ):
-    x, y1 = mid_pos
-    y2 = y1
-    interval = 0.01
-    steps = 30
-    pixel_per_time = 100 * (times // abs(times))
+    x, y = mid_pos
+    distance = 100 if times > 0 else -100
+
     for _ in range(abs(times)):
-        # 移动到起点
-        win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(x, y1))
-        time.sleep(interval)
-        # 左键按下
-        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, win32api.MAKELONG(x, y1))
-        time.sleep(interval)
-        # 拖动
-        for i in range(1, steps + 1):
-            y2 = y1 + pixel_per_time * i // steps
-            win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, win32api.MAKELONG(x, y2))
-            time.sleep(interval)
-        # 左键抬起
-        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, win32api.MAKELONG(x, y2))
+        drag(hwnd, start_pos=(x, y), end_pos=(x, y + distance))
         time.sleep(0.5)
 
 

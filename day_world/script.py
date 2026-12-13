@@ -341,7 +341,9 @@ def attack(
         destruction_rate = 0
         fail_msg = None
         while True:
-            # click(hwnd, (1170, 440))
+            if getOcrPos(hwnd, cap, ocr, "选择一项奖励", crop=(0, 1 / 3, 1 / 3, 2 / 3)):
+                click(hwnd, (485, 440))
+                destruction_time += 5
             if event and event.is_set():
                 pbar.close()
                 return
