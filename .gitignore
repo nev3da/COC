@@ -1,10 +1,13 @@
 __pycache__/
 log/
-test.*
+*test*
 .idea/
 build/
 dist/
 *.spec
 config.json
 screenshots/
-day_world/custom_arms/*
+day_world/custom_troops/*@*
+pack.py
+release.py
+*pptx

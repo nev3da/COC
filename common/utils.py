@@ -14,98 +14,69 @@ import os
 import sys
 from paddleocr import PaddleOCR
 import win32ui
-import threading
 
-from common.log import logger
+from common.stop_controller import checkStop, sleep
 
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _print_window = ctypes.windll.user32.PrintWindow
 _print_window.argtypes = (wintypes.HWND, wintypes.HDC, wintypes.UINT)
 _print_window.restype = wintypes.BOOL
 
 
-# 模板匹配失败时，记录最近一次匹配失败的详细信息
-class MatchFailRecord:
-    def __init__(self):
-        self.data = None
-        self.lock = threading.Lock()
-
-    def record(self, template, max_val, threshold):
-        with self.lock:
-            # 通过对象 id 反查文件路径
-            path = template_path_registry[id(template)]
-            self.data = {
-                'path': path,
-                'max_val': round(max_val, 4),
-                'threshold': threshold,
-            }
-
-    def get(self) -> dict | None:
-        # 返回最近一次失败的诊断信息，若从未失败则返回None
-        return self.data
-
-    def clear(self):
-        self.data = None
-
-
-# 模板到文件路径的映射
-template_path_registry: dict[int, str] = {}
-last_match_fail = MatchFailRecord()
-
-
-def registerTemplate(template: np.ndarray, path: str):
-    # key_words.py 加载图片时调用
-    template_path_registry[id(template)] = path
-
-
-def loadImg(path: str):
-    """加载图片并注册路径，供匹配失败诊断使用。"""
-    img = cv2.cvtColor(cv2.imread(path), cv2.COLOR_BGR2RGB)
-    registerTemplate(img, path)
+def loadImage(path: str) -> np.ndarray:
+    """以 BGR 格式读取模板，与 WindowCapture.grab() 保持一致。"""
+    # 在 Windows 上支持中文文件名，如“女巫@8.png”。
+    img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise OSError(f"无法解码图片：{path}")
     return img
 
 
 class WindowCapture:
-    def __init__(self, hwnd: int):
+    def __init__(self, hwnd: int) -> None:
+        """获取目标窗口的尺寸，创建可重复用于截图的设备上下文和位图。"""
         self.hwnd = hwnd
         self.hwndDC = None
         self.mfcDC = None
         self.saveDC = None
         self.saveBitMap = None
         self.oldBitMap = None
-        self.initResources()
-
-    def initResources(self):
-        # 允许启动脚本时重新初始化，先释放上一次分配的资源。
-        self.release()
         self.w, self.h = getWindowSize(self.hwnd)
-        # DC
-        self.hwndDC = win32gui.GetWindowDC(self.hwnd)
-        self.mfcDC = win32ui.CreateDCFromHandle(self.hwndDC)
-        self.saveDC = self.mfcDC.CreateCompatibleDC()
-        # Bitmap
-        self.saveBitMap = win32ui.CreateBitmap()
-        self.saveBitMap.CreateCompatibleBitmap(self.mfcDC, self.w, self.h)
-        self.oldBitMap = self.saveDC.SelectObject(self.saveBitMap)
+        try:
+            self.hwndDC = win32gui.GetWindowDC(self.hwnd)
+            self.mfcDC = win32ui.CreateDCFromHandle(self.hwndDC)
+            self.saveDC = self.mfcDC.CreateCompatibleDC()
 
-    def grab(self) -> np.ndarray:
-        # 后台截图
+            # 创建成功后再交给 release() 管理，避免删除未分配的位图。
+            bitmap = win32ui.CreateBitmap()
+            bitmap.CreateCompatibleBitmap(self.mfcDC, self.w, self.h)
+            self.saveBitMap = bitmap
+            self.oldBitMap = self.saveDC.SelectObject(self.saveBitMap)
+        except Exception:
+            self.release()
+            raise
+
+    def grab(self, *, interruptible: bool = True) -> np.ndarray:
+        """返回 BGR 后台截图。PrintWindow 失败时每隔 0.2 秒重试，最多重试 3 次。"""
         if self.saveDC is None:
             raise RuntimeError("WindowCapture resources have been released")
-        result = _print_window(
-            self.hwnd,
-            self.saveDC.GetSafeHdc(),
-            2
-        )
-        if not result:
+        max_retries = 3
+        wait = sleep if interruptible else time.sleep
+        for attempt in range(max_retries + 1):
+            if attempt:
+                wait(0.2)
+            if _print_window(self.hwnd, self.saveDC.GetSafeHdc(), 2):
+                break
+        else:
             raise RuntimeError("PrintWindow failed")
-
         bmpstr = self.saveBitMap.GetBitmapBits(True)
-        img = np.frombuffer(bmpstr, dtype=np.uint8)
-        img.shape = (self.h, self.w, 4)
-        return cv2.cvtColor(img[:, :, :3], cv2.COLOR_BGR2RGB)
+        img = np.frombuffer(bmpstr, dtype=np.uint8).reshape(self.h, self.w, 4)
+        return cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
 
-    def release(self):
+    def release(self) -> None:
+        """恢复原位图并释放截图占用的 GDI 资源，可重复调用。"""
         # 位图必须先从内存 DC 中选出，才能删除。
         if self.oldBitMap is not None:
             self.saveDC.SelectObject(self.oldBitMap)
@@ -125,7 +96,8 @@ class WindowCapture:
 
 def getWindowSize(
     hwnd: int
-):
+) -> tuple:
+    """按宽、高的顺序返回窗口外框的像素尺寸。"""
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     w = right - left
     h = bottom - top
@@ -135,7 +107,8 @@ def getWindowSize(
 def zoomOut(
     hwnd: int,
     times: int = 20,
-):
+) -> None:
+    """在窗口中心向下滚动鼠标滚轮，缩小游戏视野。"""
     w, h = getWindowSize(hwnd)
     x, y = w // 2, h // 2
     # 转换为屏幕坐标
@@ -143,16 +116,18 @@ def zoomOut(
     lparam = win32api.MAKELONG(screen_point[0], screen_point[1])
     wparam = win32api.MAKELONG(0, -win32con.WHEEL_DELTA)
     for _ in range(times):
+        checkStop()
         win32gui.PostMessage(hwnd, win32con.WM_MOUSEWHEEL, wparam, lparam)
-        time.sleep(0.05)
+        sleep(0.05)
 
 
 def drag(
     hwnd: int,
-    start_pos: tuple[int, int],
-    end_pos: tuple[int, int],
+    start_pos: tuple,
+    end_pos: tuple,
     duration: float = 0.5,
-):
+) -> None:
+    """按住左键从起点拖到终点，中途停止时在当前位置松开。"""
     x1, y1 = start_pos
     x2, y2 = end_pos
     steps = 30
@@ -160,206 +135,198 @@ def drag(
 
     # 移动到起点
     win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(x1, y1))
-    time.sleep(0.02)
+    sleep(0.02)
     # 按下左键
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, win32api.MAKELONG(x1, y1))
     try:
-        time.sleep(0.02)
+        sleep(0.02)
         # 按住左键，逐步移动到终点
         for i in range(1, steps + 1):
             x = round(x1 + (x2 - x1) * i / steps)
             y = round(y1 + (y2 - y1) * i / steps)
             current_pos = (x, y)
             win32gui.PostMessage(hwnd, win32con.WM_MOUSEMOVE, win32con.MK_LBUTTON, win32api.MAKELONG(x, y))
-            time.sleep(max(duration, 0) / steps)
+            sleep(max(duration, 0) / steps)
     finally:
         # 松开左键
         win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, win32api.MAKELONG(*current_pos))
 
 
-def shiftScreen(
+def panView(
     hwnd: int,
-    mid_pos: tuple[int, int],
+    mid_pos: tuple,
     times: int = 4,
-):
+) -> None:
+    """从指定位置重复竖直拖动，每次 100 像素，正数向下，负数向上。"""
+    sleep(0.5)
     x, y = mid_pos
     distance = 100 if times > 0 else -100
 
     for _ in range(abs(times)):
         drag(hwnd, start_pos=(x, y), end_pos=(x, y + distance))
-        time.sleep(0.5)
+        sleep(0.5)
 
 
 def click(
     hwnd: int,
-    pos: tuple[int, int]
-):
-    lparam = win32api.MAKELONG(pos[0], pos[1])
+    pos: tuple
+) -> None:
+    """在窗口客户区的指定坐标单击鼠标左键。"""
+    checkStop()
+    lparam = win32api.MAKELONG(*pos)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam)
-    time.sleep(0.01)
-    win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, win32con.MK_LBUTTON, lparam)
+    try:
+        sleep(0.05)
+    finally:
+        win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, lparam)
 
 
-def getTemplatePos(
+def findTemplate(
     hwnd: int,
     cap: WindowCapture,
     template: np.ndarray,
-    scr_shot: np.ndarray = None,
+    screenshot: np.ndarray | None = None,
     threshold: float = 0.90,
     offset: str = "mid",
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
-    record_fail: bool = True
-):
+    crop: tuple = (0.0, 1.0, 0.0, 1.0),
+) -> tuple | None:
+    """返回最佳模板匹配的点击坐标，匹配度低于阈值时返回 None。
+
+    crop 按上、下、左、右指定窗口比例。传入的截图应已按该区域裁剪。
+    offset 选取模板的上边缘、中点或下边缘往下 30 像素处。
+    """
     w, h = getWindowSize(hwnd)
-    if scr_shot is None:
-        scr_shot = cap.grab()
-        scr_shot = scr_shot[round(h * crop[0]):round(h * crop[1]), round(w * crop[2]):round(w * crop[3]), :]
-    res = cv2.matchTemplate(scr_shot, template, cv2.TM_CCOEFF_NORMED)
+    if screenshot is None:
+        screenshot = cap.grab()
+        screenshot = screenshot[round(h * crop[0]):round(h * crop[1]), round(w * crop[2]):round(w * crop[3]), :]
+    checkStop()
+    res = cv2.matchTemplate(screenshot, template, cv2.TM_CCOEFF_NORMED)
+    checkStop()
+
     _, max_val, _, max_loc = cv2.minMaxLoc(res)
-    # print(max_val, template_path_registry.get(id(template), "未知路径"))
     if max_val < threshold:
-        if record_fail:
-            last_match_fail.record(template, max_val, threshold)
         return None
-    else:
-        x, y = max_loc
-        if offset == "mid":
-            return (
-                round(w * crop[2]) + x + template.shape[1] // 2,
-                round(h * crop[0]) + y + template.shape[0] // 2,
-            )
-        elif offset == "top":
-            return (
-                round(w * crop[2]) + x + template.shape[1] // 2,
-                round(h * crop[0]) + y
-            )
-        elif offset == "bottom":
-            return (
-                round(w * crop[2]) + x + template.shape[1] // 2,
-                round(h * crop[0]) + y + template.shape[0] + 30,
-            )
-        else:
-            return None
+
+    x, y = max_loc
+    x += round(w * crop[2]) + template.shape[1] // 2
+    y += round(h * crop[0])
+
+    if offset == "mid":
+        y += template.shape[0] // 2
+    elif offset == "bottom":
+        y += template.shape[0] + 30
+    elif offset != "top":
+        return None
+
+    return x, y
 
 
-def getOcrPos(
+def findText(
     hwnd: int,
     cap: WindowCapture,
     ocr: PaddleOCR,
-    character: str,
-    scr_shot: np.ndarray = None,
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0)
-):
+    target_text: str,
+    screenshot: np.ndarray | None = None,
+    crop: tuple = (0.0, 1.0, 0.0, 1.0)
+) -> tuple | None:
+    """返回首个包含目标文字的文本框中心坐标，未找到时返回 None。
+
+    crop 按上、下、左、右指定窗口比例。传入的截图应已按该区域裁剪。
+    """
     w, h = getWindowSize(hwnd)
-    if scr_shot is None:
-        scr_shot = cap.grab()
-        scr_shot = scr_shot[round(h * crop[0]):round(h * crop[1]), round(w * crop[2]):round(w * crop[3]), :]
-    result = ocr.predict(scr_shot)
+    if screenshot is None:
+        screenshot = cap.grab()
+        screenshot = screenshot[round(h * crop[0]):round(h * crop[1]), round(w * crop[2]):round(w * crop[3]), :]
+    result = ocr.predict(screenshot)
+    checkStop()
     if not result[0]:
         return None
     for idx, line in enumerate(result[0]['rec_texts']):
-        if character in line:
-            four_corner = result[0]['rec_polys'][idx]
+        if target_text in line:
+            box_corners = result[0]['rec_polys'][idx]
             mid_point = (
-                round((four_corner[0][0] + four_corner[1][0]) / 2),
-                round((four_corner[0][1] + four_corner[3][1]) / 2),
+                round((box_corners[0][0] + box_corners[1][0]) / 2),
+                round((box_corners[0][1] + box_corners[3][1]) / 2),
             )
             pos = (round(w * crop[2]) + mid_point[0], round(h * crop[0]) + mid_point[1])
             return pos
     return None
 
 
-def matchTemplateThenClick(
+def clickTemplate(
     hwnd: int,
     cap: WindowCapture,
     template: np.ndarray,
     threshold: float = 0.90,
     offset: str = 'mid',
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
-):
-    pos = getTemplatePos(hwnd, cap, template, threshold=threshold, offset=offset, crop=crop)
+    crop: tuple = (0.0, 1.0, 0.0, 1.0),
+) -> bool:
+    """匹配模板并点击指定位置，返回是否找到并执行了点击。"""
+    pos = findTemplate(hwnd, cap, template, threshold=threshold, offset=offset, crop=crop)
     if pos:
         click(hwnd, pos)
-        time.sleep(1)
+        sleep(1)
         return True
     return False
 
 
-def matchOcrThenClick(
+def clickText(
     hwnd: int,
     cap: WindowCapture,
     ocr: PaddleOCR,
-    character: str,
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0)
-):
-    pos = getOcrPos(hwnd, cap, ocr, character, crop=crop)
+    target_text: str,
+    crop: tuple = (0.0, 1.0, 0.0, 1.0)
+) -> bool:
+    """通过 OCR 查找目标文字，找到并点击后返回 True。"""
+    pos = findText(hwnd, cap, ocr, target_text, crop=crop)
     if pos:
         click(hwnd, pos)
-        time.sleep(1)
+        sleep(1)
         return True
     return False
 
 
-def waitUntilMatchThenClick(
+def waitAndClickTemplate(
     hwnd: int,
     cap: WindowCapture,
     template: np.ndarray,
     threshold: float = 0.90,
     interval: float = 0,
     timeout: float = 10.0,
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
-):
+    crop: tuple = (0.0, 1.0, 0.0, 1.0),
+) -> bool:
+    """按指定间隔尝试匹配并点击模板，超时仍未匹配时返回 False。"""
     start_time = time.time()
     while True:
         if time.time() - start_time > timeout:
             return False
-        if matchTemplateThenClick(hwnd, cap, template, threshold=threshold, crop=crop):
+        if clickTemplate(hwnd, cap, template, threshold=threshold, crop=crop):
             return True
-        time.sleep(interval)
+        sleep(interval)
 
 
-def waitUntilOcrThenClick(
+def waitAndClickText(
     hwnd: int,
     cap: WindowCapture,
     ocr: PaddleOCR,
-    character: str,
+    target_text: str,
     interval: float = 0,
     timeout: float = 10.0,
-    crop: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
-):
+    crop: tuple = (0.0, 1.0, 0.0, 1.0),
+) -> bool:
+    """按指定间隔识别并点击目标文字，超时仍未找到时返回 False。"""
     start_time = time.time()
     while True:
         if time.time() - start_time > timeout:
             return False
-        if matchOcrThenClick(hwnd, cap, ocr, character, crop=crop):
+        if clickText(hwnd, cap, ocr, target_text, crop=crop):
             return True
-        time.sleep(interval)
-
-
-def logThenExit(
-    msg: str,
-    fail_msg=None,
-    quit: bool = True,
-    fail_type='template'
-):
-    if fail_type == 'template':
-        fail = last_match_fail.get() if fail_msg is None else fail_msg
-        if fail:
-            msg = (f"{msg}（{fail['path']}），可信度={fail['max_val']} < 阈值={fail['threshold']}")
-    if quit:
-        logger.opt(depth=1).critical(msg)
-        raise RuntimeError(msg)
-    else:
-        logger.opt(depth=1).warning(msg)
+        sleep(interval)
 
 
 def resourcePath(relative_path: str) -> str:
-    """Get the absolute path to the resource, works for dev and for PyInstaller"""
-    try:
-        base_path = sys._MEIPASS
-    except Exception:
-        base_path = os.path.abspath(".")
-
+    """从 PyInstaller 资源目录或源码项目根目录解析资源的绝对路径。"""
+    base_path = getattr(sys, "_MEIPASS", _PROJECT_ROOT)
     return os.path.join(base_path, relative_path)
 
 
@@ -369,7 +336,8 @@ def generateGaussianPoints(
     x2: int,
     y2: int,
     num_points: int = 11
-):
+) -> list:
+    """沿线段以中点为中心做高斯采样，将越界的采样点移回中点。"""
     x_mid, y_mid = (x1 + x2) // 2, (y1 + y2) // 2
     # 向量方向和长度
     vec = np.array([x2 - x1, y2 - y1])
@@ -394,13 +362,9 @@ def generateGaussianPoints(
     return points
 
 
-def formatInt(n: int) -> str:
-    s = str(n)
-    parts = []
-    while s:
-        parts.insert(0, s[-3:])
-        s = s[:-3]
-    return ' '.join(parts)
+def formatNumber(n: int) -> str:
+    """将整数格式化为以空格分隔千位的字符串。"""
+    return f"{n:,}".replace(",", " ")
 
 
 if __name__ == "__main__":

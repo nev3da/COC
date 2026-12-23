@@ -1,145 +1,68 @@
-/* style.qss */
-QMainWindow {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                stop:0 #f0f2f5, stop:1 #e6e9ef);
+QWidget#centralwidget {
+    background: #f4f6fa;
 }
-
-QLabel {
-    color: #4a5568;
-    font-family: "微软雅黑";
-    font-size: 12pt;
-}
-
-QLineEdit {
-    background: rgba(255,255,255,0.9);
-    border: 2px solid #cbd5e0;
-    border-radius: 8px;
+QListWidget#troopFiles {
+    background: white;
+    border: 1px solid #dfe4ec;
+    border-radius: 10px;
+    font: 19px "Microsoft YaHei UI";
+    color: #364254;
     padding: 6px;
-    font-size: 12pt;
-    color: #2d3748;
-    selection-background-color: #a0aec0;
+    outline: none;
 }
-QLineEdit:hover {
-    border-color: #a0aec0;
-    background: rgba(255,255,255,0.95);
+QListWidget#troopFiles::item {
+    padding: 10px 8px;
+    border-radius: 6px;
 }
-QLineEdit:focus {
-    border-color: #63b3ed;
+QListWidget#troopFiles::item:hover {
+    background: #f1f6fc;
+}
+QListWidget#troopFiles::item:selected {
+    background: #e1efff;
+    color: #125dc1;
+}
+QLabel {
+    font: 22px "Microsoft YaHei UI";
+    color: #364254;
+}
+QLabel[objectName$="Title"] {
+    font: bold 26px "Microsoft YaHei UI";
+    color: #182337;
+}
+QLabel[objectName$="Hint"] {
+    font-size: 20px;
+    color: #596980;
+}
+QFrame[objectName$="Card"] {
     background: white;
-}
-
-QComboBox {
-    background: rgba(255,255,255,0.9);
-    border: 2px solid #cbd5e0;
-    border-radius: 8px;
-    padding: 6px 12px;
-    min-width: 6em;
-    font-size: 12pt;
-    color: #2d3748;
-}
-QComboBox::drop-down {
-    subcontrol-origin: padding;
-    subcontrol-position: right top;
-    width: 20px;
-    border-left: 2px solid #cbd5e0;
-}
-QComboBox QAbstractItemView {
-    background: white;
-    border: 2px solid #cbd5e0;
-    selection-background-color: #63b3ed;
-}
-
-QPushButton {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #63b3ed, stop:1 #4299e1);
-    border: none;
-    border-radius: 12px;
-    color: white;
-    padding: 12px 24px;
-    font-size: 14pt;
-    font-weight: bold;
-    min-width: 120px;
-}
-QPushButton:hover {
-    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                stop:0 #76c5f0, stop:1 #4ab0e8);
-}
-QPushButton:pressed {
-    background: #4299e1;
-    padding: 14px 24px 10px 24px;
-}
-QPushButton:disabled {
-    background-color: #cccccc;
-    color: #666666;
-    border: 1px dashed #999999;
-}
-
-QWidget#widget_4, QWidget#widget_7 {
-    background: rgba(255,255,255,0.8);
+    border: 1px solid #dfe4ec;
     border-radius: 16px;
-    margin: 10px;
-    padding: 15px;
-    border: 2px solid #e2e8f0;
 }
-
-QStatusBar {
-    background: rgba(255,255,255,0);
-    color: #4a5568;
-    border-top: 2px solid #e2e8f0;
+QTabWidget#tabWidget::pane {
+    border: none;
+    padding-top: 28px;
 }
- 
-QSpinBox {
-    background: rgba(255,255,255,0.9);
-    border: 2px solid #cbd5e0;
-    border-radius: 8px;
-    padding: 4px 8px;
-    font-size: 12pt;
-    color: #2d3748;
-    selection-background-color:rgb(114, 132, 155);
+QTabBar {
+    font: 22px "Microsoft YaHei UI";
+    background: #e5eaf2;
+    border-radius: 14px;
 }
-
-QSpinBox:hover {
-    border-color: #a0aec0;
-    background: rgba(255,255,255,1);
-}
-
-QSpinBox::up-button:hover, QSpinBox::down-button:hover {
-    border-radius: 4px;
-    border: 2px solidrgb(65, 72, 78);
-    color: white;
-}
-
-QTabWidget::pane {
-    border: 1px solid #aaa;
-    border-radius: 5px;
-    padding: 5px;
-    background-color: #f0f0f0;
-}
-
 QTabBar::tab {
-    background: #dcdcdc;
-    border: 1px solid #aaa;
-    border-bottom: none;
-    border-top-left-radius: 5px;
-    border-top-right-radius: 5px;
-    padding: 6px 12px;
-    margin-right: 2px;
-    min-width: 80px;
+    min-width: 70px;
+    min-height: 32px;
+    color: #4b5a70;
+    border-radius: 10px;
+    margin: 4px;
+    padding: 6px 34px;
 }
-
+QTabBar::tab:hover {
+    background: #dce3ed;
+}
 QTabBar::tab:selected {
-    background: #ffffff;
+    background: white;
+    color: #125dc1;
     font-weight: bold;
-    color: #333333;
 }
-
-QTabBar::tab:!selected {
-    color: #666666;
-}
-
-/* QLineEdit 禁用样式已在你的文件中定义 */
-QLineEdit:disabled {
-    background-color: #dddddd;
-    color: #999999;
-    border: 1px solid #aaaaaa;
+QTabBar::tab:disabled:!selected {
+    color: #909baa;
 }
