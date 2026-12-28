@@ -176,7 +176,7 @@ def click(
     lparam = win32api.MAKELONG(*pos)
     win32gui.PostMessage(hwnd, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lparam)
     try:
-        sleep(0.05)
+        sleep(0.1)
     finally:
         win32gui.PostMessage(hwnd, win32con.WM_LBUTTONUP, 0, lparam)
 

@@ -91,12 +91,14 @@ def saveVideo(frames: deque, output_path: str) -> None:
 class ScriptThread(QThread):
     def run(self) -> None:
         """执行脚本并处理停止请求和异常，退出时通知录制线程停止。"""
+        self.failed = False
         try:
             checkStop()
             self.execute()
         except ScriptStopped:
             logger.success("用户主动停止脚本")
         except Exception:
+            self.failed = True
             logger.exception("脚本执行中断")
         finally:
             # 正常或异常退出都需要结束录制。
@@ -237,7 +239,7 @@ class MainUi(QMainWindow, ui.Ui_MainWindow):
     def __init__(self) -> None:
         """创建主窗口和视频保存线程池，加载配置与 OCR 模型并绑定界面事件。"""
         super(MainUi, self).__init__()
-        self.script_thread: QThread = None
+        self.script_thread: ScriptThread = None
         self.screenshot_thread: ScreenshotThread = None
         self.cap_script: WindowCapture = None
         self.cap_record: WindowCapture = None
@@ -533,6 +535,7 @@ class MainUi(QMainWindow, ui.Ui_MainWindow):
         """清除上一轮运行的停止标记，绑定结束回调，先启动录制再启动脚本。"""
         self.setTroopControlsEnabled(False)
         stop_event.clear()
+        self.finished_threads = 0
         self.screenshot_thread = ScreenshotThread(self.cap_record)
         self.screenshot_thread.finished.connect(self.onThreadFinished)
         self.script_thread.finished.connect(self.onThreadFinished)
@@ -540,21 +543,16 @@ class MainUi(QMainWindow, ui.Ui_MainWindow):
         self.script_thread.start()
 
     def onThreadFinished(self) -> None:
-        """录制结束时提交视频保存任务，两个线程都结束后释放资源并恢复或关闭窗口。"""
-        thread = self.sender()
-        if thread is self.script_thread:
-            self.script_thread = None
-        elif thread is self.screenshot_thread:
-            frames = thread.frames
-            self.screenshot_thread = None
-            if frames:
-                path = os.path.join("screenshots", f"{datetime.now():%Y-%m-%d_%H-%M-%S}.mp4")
-                self.video_executor.submit(saveVideo, frames, path)
-
-        if self.script_thread is not None or self.screenshot_thread is not None:
+        """等两个线程都结束，仅在脚本异常中断时保存录像，然后释放资源并恢复或关闭窗口。"""
+        self.finished_threads += 1
+        if self.finished_threads < 2:
             return
-        
-        # 两个线程全部退出后再执行
+
+        if self.script_thread.failed and self.screenshot_thread.frames:
+            path = os.path.join("screenshots", f"{datetime.now():%Y-%m-%d_%H-%M-%S}.mp4")
+            self.video_executor.submit(saveVideo, self.screenshot_thread.frames, path)
+
+        self.script_thread = self.screenshot_thread = None
         self.cap_script.release()
         self.cap_record.release()
         self.cap_script = self.cap_record = None

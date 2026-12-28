@@ -134,7 +134,7 @@ def detectOpponentResources(
         return True
     sleep(1)
     w, h = getWindowSize(hwnd)
-    screenshot = cap.grab()[round(h * 3 / 25):round(h * 5 / 18), round(w * 2 / 41):round(w * 13 / 85), :]
+    screenshot = cap.grab()[round(h * 2 / 17):round(h * 7 / 25), round(w * 3 / 59):round(w * 1 / 7), :]
     # cv2.imwrite("debug_opponent_resources.png", screenshot)
     # 识别资源
     idx = 0
@@ -159,7 +159,8 @@ def detectOpponentResources(
                     logger.info(f"对手黑油不足：{formatNumber(opponent_oil)} < {formatNumber(oil)}")
                     return False
             else:
-                return False
+                # return False
+                break
     except Exception as e:
         logger.error(f"资源检测失败：{e}，跳过当前对手")
         return False
@@ -356,7 +357,8 @@ def _waitForBattleEnd(hwnd: int, cap: WindowCapture, ocr: PaddleOCR, w: int, h: 
             # 屏幕上出现了回营的按钮，可能是战斗自动结束，也可能是上述代码点击了“放弃战斗/结束战斗”，并确认后才出现的
             if (
                 clickText(hwnd, cap, ocr, "回营", crop=(5 / 6, 17 / 19, 7 / 15, 11 / 20))
-                or clickTemplate(hwnd, cap, TEMPLATES["receive"])
+                or clickText(hwnd, cap, ocr, "领取奖励", crop=(68 / 83, 9 / 10, 19 / 42, 25 / 46))
+                # clickTemplate(hwnd, cap, TEMPLATES["receive"])
             ):
                 pbar.close()
                 logger.info("战斗结束，回营")
@@ -407,6 +409,7 @@ def claimRewards(hwnd: int, cap: WindowCapture, ocr: PaddleOCR) -> None:
         sleep(1)
         clickTemplate(hwnd, cap, TEMPLATES["close_layout_editor"], crop=(0, 1 / 8, 7 / 8, 1))
         sleep(3)
+
     def _claimReward(name: str, template: str, continue_template: str, clicks: int) -> None:
         """找到奖励后按指定次数点击，再等待并点击对应的继续按钮。"""
         pos = findTemplate(hwnd, cap, TEMPLATES[template])
@@ -429,7 +432,7 @@ def claimRewards(hwnd: int, cap: WindowCapture, ocr: PaddleOCR) -> None:
     clickText(hwnd, cap, ocr, "领取", crop=(3 / 4, 23 / 28, 19 / 40, 14 / 25))
     sleep(4)
     _claimReward("胜利之星", "victory_star_bar", "victory_star_continue", clicks=4)
-    # victory_star_continue (5 / 6, 9 / 10, 6 / 13, 11 / 20)
+    # victory_star_continue / chest_continue (9 / 11, 19 / 21, 31 / 70, 39 / 70)
 
 
 if __name__ == "__main__":
